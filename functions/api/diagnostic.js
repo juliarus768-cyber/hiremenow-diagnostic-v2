@@ -1,5 +1,4 @@
-const REQUESTED_MODEL = 'gpt-4.1-mini';
-const FALLBACK_MODEL = 'gpt-4o-mini';
+const REQUESTED_MODEL = 'gpt-6-luna';
 
 async function getOpenAIErrorMessage(response) {
   const errorText = await response.text();
@@ -130,17 +129,14 @@ Provide the diagnostic. Write each section heading on its own line followed imme
         { role: 'user', content: userPrompt }
       ],
       max_output_tokens: 1200,
-      temperature: 0.4
+      reasoning: { effort: 'none' },
+      text: { verbosity: 'medium' }
     })
   });
 
   let openaiResponse;
   try {
     openaiResponse = await createOpenAIRequest(REQUESTED_MODEL);
-
-    if (!openaiResponse.ok && FALLBACK_MODEL !== REQUESTED_MODEL) {
-      openaiResponse = await createOpenAIRequest(FALLBACK_MODEL);
-    }
   } catch {
     return new Response(
       JSON.stringify({ error: 'Failed to reach the diagnostic service. Please try again.' }),
@@ -167,10 +163,22 @@ Provide the diagnostic. Write each section heading on its own line followed imme
     );
   }
 
-  const resultText =
-    openaiData?.output?.[0]?.content?.[0]?.text ||
-    openaiData?.output?.[0]?.content ||
-    null;
+  if (openaiData?.status && openaiData.status !== 'completed') {
+    return new Response(
+      JSON.stringify({ error: 'The diagnostic did not finish. Please try again.' }),
+      { status: 502, headers: corsHeaders }
+    );
+  }
+
+  const resultText = Array.isArray(openaiData?.output)
+    ? openaiData.output
+        .filter(item => item?.type === 'message' && item.role === 'assistant' && item.phase !== 'commentary')
+        .flatMap(item => Array.isArray(item.content) ? item.content : [])
+        .filter(part => part?.type === 'output_text' && typeof part.text === 'string')
+        .map(part => part.text)
+        .join('\n')
+        .trim()
+    : '';
 
   if (!resultText) {
     return new Response(
